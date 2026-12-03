@@ -1,0 +1,11 @@
+# Dependencies
+node_modules/
+
+# Environment secrets (use .env.example as template)
+.env
+.env.local
+
+# Logs & OS artifacts
+*.log
+.DS_Store
+Thumbs.db
