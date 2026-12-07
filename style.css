@@ -3426,3 +3426,275 @@ body.light-mode .med-act-btn.delete {
   border-color: rgba(225, 29, 72, 0.3);
   color: #be123c;
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   ANDROID & MOBILE RESPONSIVE OPTIMIZATION (360px, 390px, 412px, <=768px)
+   Preserves desktop >= 1024px / 1280px layout completely
+   ══════════════════════════════════════════════════════════════════════════ */
+@media (max-width: 768px) {
+  .dashboard-header {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 12px 14px;
+    gap: 10px;
+  }
+  .header-left {
+    width: 100%;
+    min-width: 0;
+  }
+  .header-subtitle {
+    font-size: 0.68rem;
+    line-height: 1.35;
+    word-break: break-word;
+  }
+  .header-center {
+    width: 100%;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .header-center .nav-btn {
+    min-height: 38px;
+    padding: 8px 12px;
+    font-size: 0.8rem;
+  }
+  .header-right {
+    width: 100%;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  #btnConnectBLE {
+    margin-right: 0 !important;
+    min-height: 38px;
+    padding: 8px 14px !important;
+  }
+  .status-pill {
+    min-height: 36px;
+    max-width: 100%;
+  }
+  .patient-badge {
+    width: 100%;
+    font-size: 0.82rem;
+  }
+
+  /* Navigation bar: restore full visibility of all 6 tabs + Theme & Language */
+  .modules-nav-bar {
+    position: relative;
+    padding: 10px 12px;
+  }
+  .nav-container {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .nav-tabs-group {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    overflow-x: visible;
+    width: 100%;
+  }
+  .module-tab {
+    justify-content: center;
+    padding: 9px 8px;
+    font-size: 0.76rem;
+    min-height: 40px;
+    min-width: 0;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.2;
+  }
+  .nav-actions-group {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+  }
+  .theme-toggle-btn,
+  .lang-selector-box {
+    min-height: 38px;
+    flex: 1 1 0;
+    justify-content: center;
+  }
+  .lang-select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  /* Main layout & Bluetooth Standby Banner */
+  .dashboard-main {
+    padding: 12px 12px 28px;
+    gap: 14px;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  .ble-standby-banner {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding: 14px;
+    margin-bottom: 14px;
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .ble-banner-info {
+    width: 100%;
+    min-width: 0;
+  }
+  .ble-banner-action-btn {
+    width: 100%;
+    justify-content: center;
+    white-space: normal;
+    text-align: center;
+    min-height: 42px;
+  }
+
+  /* KPI Grid & Cards */
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .kpi-card {
+    padding: 14px;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+  .kpi-value {
+    font-size: 1.65rem;
+  }
+
+  /* Charts, AI Panel, Secondary Views & Modals */
+  .charts-row-2,
+  .charts-row-3,
+  .bottom-row,
+  .ai-cards-grid,
+  .mother-status-grid,
+  .hospitals-layout-grid,
+  .medicine-layout-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .chart-card,
+  .ai-panel,
+  .ai-card,
+  .m-card,
+  .rel-card,
+  .hospitals-map-card,
+  .hospitals-list-card,
+  .chatbot-container,
+  .alert-panel,
+  .sysinfo-panel {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  .ai-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .ai-controls {
+    flex-wrap: wrap;
+    gap: 10px;
+    width: 100%;
+  }
+  canvas {
+    max-width: 100%;
+    height: auto;
+  }
+  .history-table-wrapper,
+  .report-builder-grid,
+  .report-preview-panel {
+    min-width: 0;
+    overflow-x: auto;
+    max-width: 100%;
+  }
+  .modal-content {
+    width: 95vw;
+    max-width: 95vw;
+    max-height: 90vh;
+    overflow-y: auto;
+    padding: 18px 14px;
+    box-sizing: border-box;
+  }
+  .report-modal-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .chatbot-input-area {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .chatbot-input-area input {
+    min-width: 0;
+    flex: 1 1 180px;
+  }
+}
+
+@media (max-width: 480px) {
+  .nav-tabs-group {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kpi-grid {
+    gap: 10px;
+  }
+  .kpi-card {
+    padding: 12px;
+  }
+  .kpi-value {
+    font-size: 1.45rem;
+  }
+}
+
+/* ── Native BLE Device Picker Modal ────────────────────────────────────── */
+.ble-modal-content {
+  max-width: 440px;
+}
+.ble-device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.ble-device-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface-subtle, rgba(255,255,255,0.05));
+  border: 1px solid var(--border-light);
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  box-sizing: border-box;
+  font-family: inherit;
+  transition: border-color 0.2s, background 0.2s;
+}
+.ble-device-item:hover,
+.ble-device-item.recommended {
+  border-color: rgba(6, 182, 212, 0.55);
+  background: rgba(6, 182, 212, 0.1);
+}
+.ble-device-name {
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+.ble-device-id {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+.ble-device-rssi {
+  font-size: 0.76rem;
+  color: var(--accent-cyan);
+  font-weight: 600;
+  flex-shrink: 0;
+}

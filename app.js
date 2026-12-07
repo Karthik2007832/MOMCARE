@@ -97,8 +97,25 @@ function setConnected(state) {
   else statusText.textContent = 'Connecting...';
 }
 
+// ── BACKEND URL & CAPACITOR PLATFORM HELPERS ────────────────────────────────
+const isCapacitorNative = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+let momcareBackendUrl = (localStorage.getItem('momcare_backend_url') || '').replace(/\/+$/, '');
+
+function apiUrl(path) {
+  if (!path || !path.startsWith('/')) return path;
+  return (isCapacitorNative && momcareBackendUrl) ? (momcareBackendUrl + path) : path;
+}
+
+window.setMomCareBackendUrl = function(url) {
+  momcareBackendUrl = (url || '').trim().replace(/\/+$/, '');
+  if (momcareBackendUrl) localStorage.setItem('momcare_backend_url', momcareBackendUrl);
+  else localStorage.removeItem('momcare_backend_url');
+};
+
 // ── SOCKET.IO CONNECTION ────────────────────────────────────────────────────
-const socket = (typeof io === 'function') ? io() : null;
+const socket = (typeof io === 'function')
+  ? (isCapacitorNative ? (momcareBackendUrl ? io(momcareBackendUrl) : null) : io())
+  : null;
 
 if (socket) {
   socket.on('connect', () => setConnected('connected'));
@@ -373,7 +390,7 @@ function triggerTelegramAlert(reason, forceG) {
                `🩺 Please check her immediately and provide required assistance.\n` +
                `— MOMCARE 360 Autonomous Safety Array`;
 
-  fetch('/api/send-telegram', {
+  fetch(apiUrl('/api/send-telegram'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ message: text, reason, forceG })
@@ -463,7 +480,7 @@ function triggerTelegramPainAlert(force) {
                `🩺 Please check on the mother immediately for signs of labor pain, strong contractions, or discomfort.\n` +
                `— MOMCARE 360 Autonomous Safety Array`;
 
-  fetch('/api/send-telegram-pain', {
+  fetch(apiUrl('/api/send-telegram-pain'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ force, threshold: PIEZO_PAIN_THRESHOLD, motherName })
@@ -604,7 +621,7 @@ function updateSos(isSos) {
 
     // Trigger WhatsApp / Backend Alert
     const motherName = localStorage.getItem('momcare_mother_name') || 'Mom';
-    fetch('/api/alert', {
+    fetch(apiUrl('/api/alert'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1016,12 +1033,10 @@ function handleDecodedBleFrame(rawLine) {
   return true;
 }
 
-function onBleCharacteristicValueChanged(event) {
-  const value = event.target.value;
-  if (!value) return;
+function processBleBytes(bytes) {
+  if (!bytes || !bytes.byteLength) return;
 
   bleRxChunks++;
-  const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
   const chunkText = bleDecoder.decode(bytes, { stream: true });
   if (bleRxChunks <= 3) {
     console.log(`[BLE RX #${bleRxChunks}] (${bytes.byteLength}B):`, JSON.stringify(chunkText));
@@ -1052,6 +1067,13 @@ function onBleCharacteristicValueChanged(event) {
     const lastEcg = bleBuffer.lastIndexOf('ECG:');
     bleBuffer = lastEcg !== -1 ? bleBuffer.substring(lastEcg) : '';
   }
+}
+
+function onBleCharacteristicValueChanged(event) {
+  const value = event.target.value;
+  if (!value) return;
+  const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  processBleBytes(bytes);
 }
 
 function updateBleBannerState(connected) {
@@ -1110,8 +1132,238 @@ function resetBleStateToStandby() {
   if (ecgCtx && ecgCanvas) ecgCtx.clearRect(0, 0, ecgCanvas.width, ecgCanvas.height);
 }
 
+// ── NATIVE CAPACITOR ANDROID BLE (@capacitor-community/bluetooth-le) ────────
+let nativeBleDeviceId = null;
+let nativeBleScanListener = null;
+let nativeBleNotifyListener = null;
+let nativeBleDisconnectListener = null;
+let nativeBleScanTimer = null;
+const discoveredBleDevices = new Map();
+
+function getNativeBlePlugin() {
+  if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.BluetoothLe) {
+    return window.Capacitor.Plugins.BluetoothLe;
+  }
+  return null;
+}
+
+function bleValueToBytes(val) {
+  if (!val) return null;
+  if (val instanceof DataView) return new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
+  if (val instanceof ArrayBuffer) return new Uint8Array(val);
+  if (typeof val === 'string') {
+    const clean = val.replace(/\s+/g, '');
+    const out = new Uint8Array(Math.floor(clean.length / 2));
+    for (let i = 0; i < out.length; i++) {
+      out[i] = parseInt(clean.substr(i * 2, 2), 16) || 0;
+    }
+    return out;
+  }
+  return null;
+}
+
+function renderBleDeviceList() {
+  const listEl = $('bleDeviceList');
+  if (!listEl) return;
+  const devices = Array.from(discoveredBleDevices.values()).sort((a, b) => {
+    const aMom = /mom|esp32/i.test(a.name || '') ? 1 : 0;
+    const bMom = /mom|esp32/i.test(b.name || '') ? 1 : 0;
+    if (aMom !== bMom) return bMom - aMom;
+    return (b.rssi ?? -100) - (a.rssi ?? -100);
+  });
+
+  if (devices.length === 0) {
+    listEl.innerHTML = '<div style="color: var(--text-muted); font-size: 0.84rem; padding: 14px; text-align: center;">No BLE devices found yet. Ensure MomCare ESP32-C3 is powered on nearby.</div>';
+    return;
+  }
+
+  listEl.innerHTML = devices.map(d => {
+    const isMomCare = /mom|esp32/i.test(d.name || '');
+    const safeName = (d.name || 'Unnamed BLE Device').replace(/[<>&"]/g, '');
+    const safeId = (d.deviceId || '').replace(/[<>&"]/g, '');
+    return `
+      <button type="button" class="ble-device-item ${isMomCare ? 'recommended' : ''}" onclick="connectNativeBleDevice('${safeId}')">
+        <div>
+          <div class="ble-device-name">${safeName}${isMomCare ? ' ★' : ''}</div>
+          <div class="ble-device-id">${safeId}</div>
+        </div>
+        <span class="ble-device-rssi">${d.rssi != null ? d.rssi + ' dBm' : 'BLE'}</span>
+      </button>
+    `;
+  }).join('');
+}
+
+window.closeBleDeviceModal = async function() {
+  const modal = $('bleDeviceModal');
+  if (modal) modal.classList.add('hidden');
+  if (nativeBleScanTimer) { clearTimeout(nativeBleScanTimer); nativeBleScanTimer = null; }
+  const ble = getNativeBlePlugin();
+  if (ble) {
+    try { await ble.stopLEScan(); } catch (_) {}
+    if (nativeBleScanListener) {
+      try { await nativeBleScanListener.remove(); } catch (_) {}
+      nativeBleScanListener = null;
+    }
+  }
+};
+
+window.startNativeBleScan = async function() {
+  const ble = getNativeBlePlugin();
+  if (!ble) return;
+
+  const modal = $('bleDeviceModal');
+  const statusEl = $('bleScanStatusText');
+  if (modal) modal.classList.remove('hidden');
+  if (statusEl) statusEl.textContent = 'Initializing Bluetooth & requesting permissions...';
+
+  try {
+    await ble.initialize({ androidNeverForLocation: false });
+    const enabledRes = await ble.isEnabled();
+    if (!enabledRes || !enabledRes.value) {
+      if (statusEl) statusEl.textContent = 'Requesting Bluetooth activation...';
+      await ble.requestEnable();
+    }
+
+    discoveredBleDevices.clear();
+    renderBleDeviceList();
+    if (statusEl) statusEl.textContent = 'Scanning for MomCare ESP32-C3 devices...';
+
+    if (nativeBleScanListener) {
+      try { await nativeBleScanListener.remove(); } catch (_) {}
+    }
+    if (nativeBleScanTimer) { clearTimeout(nativeBleScanTimer); nativeBleScanTimer = null; }
+
+    nativeBleScanListener = await ble.addListener('onScanResult', (result) => {
+      if (!result || !result.device || !result.device.deviceId) return;
+      const dev = result.device;
+      discoveredBleDevices.set(dev.deviceId, {
+        deviceId: dev.deviceId,
+        name: dev.name || result.localName || 'BLE Device',
+        rssi: result.rssi
+      });
+      renderBleDeviceList();
+    });
+
+    await ble.requestLEScan({ allowDuplicates: false });
+    nativeBleScanTimer = setTimeout(async () => {
+      try { await ble.stopLEScan(); } catch (_) {}
+      if (statusEl) statusEl.textContent = 'Scan complete. Tap a device to connect.';
+    }, 8000);
+  } catch (err) {
+    console.error('Native BLE scan error:', err);
+    if (statusEl) statusEl.textContent = 'BLE Scan Error: ' + (err.message || err);
+  }
+};
+
+window.connectNativeBleDevice = async function(deviceId) {
+  const ble = getNativeBlePlugin();
+  if (!ble || !deviceId) return;
+
+  await window.closeBleDeviceModal();
+  setConnected('connecting');
+  statusText.textContent = 'Connecting to MomCare (BLE)...';
+
+  bleBuffer = "";
+  bleRxChunks = 0;
+  bleValidPackets = 0;
+
+  try {
+    if (nativeBleDisconnectListener) {
+      try { await nativeBleDisconnectListener.remove(); } catch (_) {}
+    }
+    nativeBleDisconnectListener = await ble.addListener(`disconnected|${deviceId}`, () => {
+      nativeBleDeviceId = null;
+      resetBleStateToStandby();
+    });
+
+    await ble.connect({ deviceId });
+    nativeBleDeviceId = deviceId;
+
+    try { await ble.discoverServices({ deviceId }); } catch (_) {}
+    try { await ble.requestConnectionPriority({ deviceId, connectionPriority: 1 }); } catch (_) {}
+
+    if (nativeBleNotifyListener) {
+      try { await nativeBleNotifyListener.remove(); } catch (_) {}
+    }
+    const notifyKey = `notification|${deviceId}|${UART_SERVICE_UUID}|${UART_TX_UUID}`;
+    nativeBleNotifyListener = await ble.addListener(notifyKey, (event) => {
+      const bytes = bleValueToBytes(event && event.value);
+      if (bytes) processBleBytes(bytes);
+    });
+
+    await ble.startNotifications({
+      deviceId,
+      service: UART_SERVICE_UUID,
+      characteristic: UART_TX_UUID
+    });
+
+    isBleConnected = true;
+    updateBleBannerState(true);
+    setConnected('connected');
+    statusText.textContent = 'MomCare Connected (Android BLE)';
+    if (btnConnectBLE) {
+      btnConnectBLE.style.display = 'flex';
+      setBleButtonLabel('Disconnect BLE');
+    }
+    const liveDot = document.querySelector('#liveIndicator .live-dot');
+    if (liveDot) { liveDot.style.background = '#3b82f6'; liveDot.style.boxShadow = '0 0 8px #3b82f6'; }
+    if (sysConnMode) sysConnMode.textContent = 'Android BLE';
+
+    if (bleWatchdogTimer) clearTimeout(bleWatchdogTimer);
+    bleWatchdogTimer = setTimeout(() => {
+      if (!isBleConnected || bleValidPackets > 0) return;
+      if (bleRxChunks > 0) {
+        statusText.textContent = 'BLE Connected (Incomplete Packets)';
+      } else {
+        statusText.textContent = 'BLE Connected (Waiting for Data)';
+      }
+    }, 3500);
+  } catch (err) {
+    console.error('Native BLE connect error:', err);
+    nativeBleDeviceId = null;
+    setConnected('error');
+    statusText.textContent = 'BLE Connection Failed';
+    addAlert('Android BLE connection failed: ' + (err.message || err), 'warning');
+  }
+};
+
+async function disconnectNativeBle() {
+  const ble = getNativeBlePlugin();
+  const deviceId = nativeBleDeviceId;
+  nativeBleDeviceId = null;
+  if (ble && deviceId) {
+    try {
+      await ble.stopNotifications({ deviceId, service: UART_SERVICE_UUID, characteristic: UART_TX_UUID });
+    } catch (_) {}
+    try { await ble.disconnect({ deviceId }); } catch (_) {}
+  }
+  if (nativeBleNotifyListener) {
+    try { await nativeBleNotifyListener.remove(); } catch (_) {}
+    nativeBleNotifyListener = null;
+  }
+  if (nativeBleDisconnectListener) {
+    try { await nativeBleDisconnectListener.remove(); } catch (_) {}
+    nativeBleDisconnectListener = null;
+  }
+  resetBleStateToStandby();
+}
+
 if (btnConnectBLE) {
   btnConnectBLE.addEventListener('click', async () => {
+    const nativeBle = getNativeBlePlugin();
+    if (isCapacitorNative || nativeBle) {
+      if (isBleConnected && nativeBleDeviceId) {
+        await disconnectNativeBle();
+        return;
+      }
+      if (!nativeBle) {
+        addAlert('Native BluetoothLe plugin is not loaded. Run npx cap sync android and rebuild the APK.', 'warning');
+        return;
+      }
+      await window.startNativeBleScan();
+      return;
+    }
+
     if (isBleConnected && activeBleDevice?.gatt?.connected) {
       activeBleDevice.gatt.disconnect();
       return;
@@ -1479,7 +1731,7 @@ window.sendAiMessage = async function() {
   isChatLoading = true;
 
   try {
-    const res = await fetch('/api/chat', {
+    const res = await fetch(apiUrl('/api/chat'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2998,7 +3250,7 @@ async function dispatchChatMessage(userText, historyContainerId, inputElementId)
   hist.scrollTop = hist.scrollHeight;
 
   try {
-    const res = await fetch('/api/chat', {
+    const res = await fetch(apiUrl('/api/chat'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3261,7 +3513,7 @@ async function loadMedicinesAndThreshold() {
   renderMedicinesList();
 
   try {
-    const res = await fetch('/api/medicines');
+    const res = await fetch(apiUrl('/api/medicines'));
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data.medicines)) {
@@ -3298,7 +3550,7 @@ window.addDoctorMedicine = async function() {
   }
 
   try {
-    const res = await fetch('/api/medicines', {
+    const res = await fetch(apiUrl('/api/medicines'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, dosage, time, doctorName, motherName })
@@ -3335,7 +3587,7 @@ window.toggleDoctorMedicine = async function(id) {
   med.active = nextActive;
 
   try {
-    const res = await fetch(`/api/medicines/${encodeURIComponent(id)}`, {
+    const res = await fetch(apiUrl(`/api/medicines/${encodeURIComponent(id)}`), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ active: nextActive })
@@ -3351,7 +3603,7 @@ window.toggleDoctorMedicine = async function(id) {
 window.deleteDoctorMedicine = async function(id) {
   prescribedMedicines = prescribedMedicines.filter(m => m.id !== id);
   try {
-    const res = await fetch(`/api/medicines/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const res = await fetch(apiUrl(`/api/medicines/${encodeURIComponent(id)}`), { method: 'DELETE' });
     const data = await res.json();
     if (res.ok && Array.isArray(data.medicines)) prescribedMedicines = data.medicines;
   } catch (_) {}
@@ -3365,7 +3617,7 @@ window.sendMedicineReminderNow = async function(id) {
   if (!med) return;
 
   try {
-    const res = await fetch(`/api/medicines/${encodeURIComponent(id)}/remind`, { method: 'POST' });
+    const res = await fetch(apiUrl(`/api/medicines/${encodeURIComponent(id)}/remind`), { method: 'POST' });
     const data = await res.json();
     if (res.ok && data.ok) {
       addAlert(`Telegram Reminder Sent: ${med.name} (${med.time})`, 'info');
