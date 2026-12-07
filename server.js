@@ -141,8 +141,11 @@ function appendHistory(data) {
 }
 
 // ── Telegram Bot Dispatcher (Fall Alerts, Pain Alerts, Medicine Reminders) ─
-const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '8694243360:AAFXCsgiBvjJcgqKdl2delbTLU4u7RaocDo';
-const TELEGRAM_CHAT_ID   = process.env.TELEGRAM_CHAT_ID   || '7953529788';
+function getTelegramConfig() {
+  const token = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  const chatId = (process.env.TELEGRAM_CHAT_ID || '').trim();
+  return { token, chatId };
+}
 let lastServerTelegramTime = 0;
 let lastPainTelegramTime   = 0;
 const TELEGRAM_SERVER_COOLDOWN = 15000;
@@ -150,23 +153,32 @@ const PIEZO_PAIN_THRESHOLD = 24;
 let piezoPainThreshold = PIEZO_PAIN_THRESHOLD;
 
 async function sendTelegramMessage(text, label = 'alert') {
+  const { token, chatId } = getTelegramConfig();
+  if (!token || !chatId) {
+    console.warn(`⚠️ Telegram credentials not configured in .env (${label})`);
+    return { ok: false, error: 'Telegram credentials not configured on server.' };
+  }
   try {
-    const url = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`;
+    const url = `https://api.telegram.org/bot${token}/sendMessage`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
     const resp = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, text, parse_mode: 'Markdown' })
+      body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'Markdown' }),
+      signal: controller.signal
     });
+    clearTimeout(timer);
     const result = await resp.json();
     if (result.ok) {
-      console.log(`📱 Telegram ${label} dispatched to chat ID:`, TELEGRAM_CHAT_ID);
+      console.log(`📱 Telegram ${label} dispatched to chat ID:`, chatId);
       return { ok: true };
     }
     console.warn(`⚠️ Telegram API response (${label}):`, result);
     return { ok: false, error: result.description || 'Telegram API error' };
   } catch (err) {
     console.error(`❌ Failed to send Telegram ${label}:`, err.message);
-    return { ok: false, error: err.message };
+    return { ok: false, error: err.name === 'AbortError' ? 'Telegram API request timed out' : err.message };
   }
 }
 
@@ -229,24 +241,26 @@ function broadcast(data, source) {
 }
 
 app.post('/api/send-telegram', async (req, res) => {
-  const { message, reason, forceG } = req.body || {};
+  const { message, reason, forceG, motherName } = req.body || {};
+  const patientLabel = (motherName && String(motherName).trim()) ? String(motherName).trim() : 'Mother';
   const alertText = message || (`🚨 *MOMCARE 360 EMERGENCY ALERT* 🚨\n\n` +
     `⚠️ *A possible fall has been detected for the pregnant mother.*\n\n` +
+    `👩 *Patient:* ${patientLabel}\n` +
     `📋 *Trigger:* MPU6050 Acceleration Test Threshold (≥ 2.0G / 19.62 m/s²)\n` +
-    `📊 *Impact Force:* ${(forceG ?? 2.0).toFixed(2)} G\n` +
+    `📊 *Impact Force:* ${(Number(forceG) || 2.0).toFixed(2)} G\n` +
     `ℹ️ *Cause:* ${reason || 'MPU6050 High-G Motion'}\n` +
     `⏱️ *Time:* ${new Date().toLocaleTimeString('en-IN')}\n\n` +
     `🩺 Please check her immediately and provide required assistance.\n` +
     `— MOMCARE 360 Autonomous Safety Array`);
-  await sendTelegramEmergencyAlert(alertText);
-  res.json({ ok: true });
+  const result = await sendTelegramEmergencyAlert(alertText);
+  res.status(result.ok ? 200 : 502).json(result);
 });
 
 app.post('/api/send-telegram-pain', async (req, res) => {
   const { force, threshold, motherName } = req.body || {};
   const usedThreshold = Number(threshold) > 0 ? Number(threshold) : piezoPainThreshold;
   const result = await sendTelegramPainAlert(force ?? usedThreshold, usedThreshold, motherName || 'Mother');
-  res.json(result);
+  res.status(result.ok ? 200 : 502).json(result);
 });
 
 // ── Doctor Medicine Prescriptions & Telegram Reminder Scheduler ────────────
@@ -327,7 +341,7 @@ app.post('/api/medicines/:id/remind', async (req, res) => {
   const med = medicinesList.find(m => m.id === req.params.id);
   if (!med) return res.status(404).json({ ok: false, error: 'Medicine not found.' });
   const result = await sendTelegramMedicineReminder(med);
-  res.json({ ...result, medicine: med });
+  res.status(result.ok ? 200 : 502).json({ ...result, medicine: med });
 });
 
 app.post('/api/pain-threshold', (req, res) => {
@@ -628,6 +642,11 @@ Your clinical guidance principles:
     if (isAuthError(err)) {
       return res.status(401).json({
         error: 'Invalid or expired Groq API key. Update GROQ_API_KEY in your .env file with a valid key from https://console.groq.com/keys'
+      });
+    }
+    if (err?.status === 429) {
+      return res.status(429).json({
+        error: 'Groq AI rate limit reached. Please wait a few seconds and try again.'
       });
     }
     res.status(500).json({ error: 'AI service error: ' + err.message });

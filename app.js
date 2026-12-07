@@ -374,15 +374,48 @@ window.resetKicks = function() {
 let lastTelegramAlertTime = 0;
 const TELEGRAM_ALERT_COOLDOWN = 15000;
 
+async function postBackendTelegram(endpoint, payload, alertLabel) {
+  if (isCapacitorNative && !momcareBackendUrl) {
+    console.warn(`⚠️ Cannot send ${alertLabel}: Backend Server URL not configured for Android.`);
+    addAlert(`Telegram ${alertLabel} skipped: configure Backend Server URL for Android.`, 'warning');
+    return { ok: false, error: 'Backend Server URL not configured' };
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    const resp = await fetch(apiUrl(endpoint), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+    const text = await resp.text();
+    let data = {};
+    try { data = text ? JSON.parse(text) : {}; } catch (_) {}
+    if (!resp.ok || data.ok === false) {
+      const errMsg = data.error || `HTTP ${resp.status}`;
+      console.warn(`⚠️ Telegram ${alertLabel} failed:`, errMsg);
+      return { ok: false, error: errMsg };
+    }
+    console.log(`📱 Telegram ${alertLabel} dispatched via server:`, data);
+    return data;
+  } catch (err) {
+    const msg = err.name === 'AbortError' ? 'Request timed out' : err.message;
+    console.warn(`⚠️ Telegram ${alertLabel} error:`, msg);
+    return { ok: false, error: msg };
+  }
+}
+
 function triggerTelegramAlert(reason, forceG) {
   const now = Date.now();
   if (now - lastTelegramAlertTime < TELEGRAM_ALERT_COOLDOWN && lastTelegramAlertTime !== 0) return;
   lastTelegramAlertTime = now;
 
-  const botToken = "8694243360:AAFXCsgiBvjJcgqKdl2delbTLU4u7RaocDo";
-  const chatId = "7953529788";
+  const motherName = appMotherName || localStorage.getItem('momcare_mother_name') || 'Mother';
   const text = `🚨 *MOMCARE 360 EMERGENCY ALERT* 🚨\n\n` +
                `⚠️ *A possible fall has been detected for the pregnant mother.*\n\n` +
+               `👩 *Patient:* ${motherName}\n` +
                `📋 *Trigger:* MPU6050 Acceleration Test Threshold (≥ 2.0G / 19.62 m/s²)\n` +
                `📊 *Detected G-Force:* ${(forceG ?? 2.0).toFixed(2)} G\n` +
                `ℹ️ *Cause:* ${reason || 'MPU6050 High-G Motion'}\n` +
@@ -390,23 +423,7 @@ function triggerTelegramAlert(reason, forceG) {
                `🩺 Please check her immediately and provide required assistance.\n` +
                `— MOMCARE 360 Autonomous Safety Array`;
 
-  fetch(apiUrl('/api/send-telegram'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message: text, reason, forceG })
-  }).then(r => r.json()).then(res => {
-    console.log('📱 Telegram alert dispatched via server:', res);
-  }).catch(() => {
-    fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'Markdown' })
-    }).then(r => r.json()).then(res => {
-      console.log('📱 Telegram alert dispatched directly from browser:', res);
-    }).catch(err => {
-      console.warn('⚠️ Telegram direct dispatch error:', err);
-    });
-  });
+  postBackendTelegram('/api/send-telegram', { message: text, reason, forceG, motherName }, 'fall alert');
 }
 
 function updateMotion(g, mpuOK) {
@@ -470,33 +487,11 @@ function triggerTelegramPainAlert(force) {
   lastPainTelegramTime = now;
 
   const motherName = appMotherName || localStorage.getItem('momcare_mother_name') || 'Mother';
-  const botToken = "8694243360:AAFXCsgiBvjJcgqKdl2delbTLU4u7RaocDo";
-  const chatId = "7953529788";
-  const text = `🤰 *MOMCARE 360 PREGNANCY PAIN ALERT* 🚨\n\n` +
-               `⚠️ *High piezo contraction / abdominal impact detected.*\n\n` +
-               `👩 *Patient:* ${motherName}\n` +
-               `📊 *Piezo Impact Force:* ${force.toFixed(0)} raw (Alert Threshold: ≥ ${PIEZO_PAIN_THRESHOLD} raw)\n` +
-               `⏱️ *Time:* ${new Date().toLocaleTimeString('en-IN')}\n\n` +
-               `🩺 Please check on the mother immediately for signs of labor pain, strong contractions, or discomfort.\n` +
-               `— MOMCARE 360 Autonomous Safety Array`;
-
-  fetch(apiUrl('/api/send-telegram-pain'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ force, threshold: PIEZO_PAIN_THRESHOLD, motherName })
-  }).then(r => r.json()).then(res => {
-    console.log('📱 Telegram pregnancy pain alert dispatched via server:', res);
-  }).catch(() => {
-    fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'Markdown' })
-    }).then(r => r.json()).then(res => {
-      console.log('📱 Telegram pregnancy pain alert dispatched directly:', res);
-    }).catch(err => {
-      console.warn('⚠️ Telegram pain alert dispatch error:', err);
-    });
-  });
+  postBackendTelegram(
+    '/api/send-telegram-pain',
+    { force, threshold: PIEZO_PAIN_THRESHOLD, motherName },
+    'pregnancy pain alert'
+  );
 }
 
 function updatePiezo(force) {
@@ -3229,10 +3224,16 @@ window.stopSpeechSynthesis = function() {
 };
 
 // ── Chat Dispatch Logic ───────────────────────────────────────────────────
+const activeChatRequests = new Set();
+
 async function dispatchChatMessage(userText, historyContainerId, inputElementId) {
   const hist = document.getElementById(historyContainerId);
   const inp = document.getElementById(inputElementId);
   if (!userText || !hist) return;
+
+  if (activeChatRequests.has(historyContainerId)) {
+    return; // Prevent duplicate concurrent requests
+  }
 
   if (inp) inp.value = '';
 
@@ -3242,12 +3243,28 @@ async function dispatchChatMessage(userText, historyContainerId, inputElementId)
   userDiv.textContent = userText;
   hist.appendChild(userDiv);
 
-  // Append thinking bubble
+  if (isCapacitorNative && !momcareBackendUrl) {
+    const errDiv = document.createElement('div');
+    errDiv.className = 'chat-msg ai error-msg';
+    errDiv.textContent = 'Backend server URL is not configured for Android. Please set your MomCare server URL in Settings/System Info.';
+    hist.appendChild(errDiv);
+    hist.scrollTop = hist.scrollHeight;
+    return;
+  }
+
+  activeChatRequests.add(historyContainerId);
+  const sendBtn = inp && inp.parentElement ? inp.parentElement.querySelector('.chat-send-btn') : null;
+  if (sendBtn) sendBtn.disabled = true;
+
+  // Append animated loading indicator bubble
   const typingDiv = document.createElement('div');
   typingDiv.className = 'chat-msg ai typing';
-  typingDiv.textContent = 'Thinking in ' + (langDisplayNames[currentLanguage] || 'English') + '...';
+  typingDiv.innerHTML = `<span class="chat-loading-spinner" aria-hidden="true"></span> <span>Thinking in ${escapeHtml(langDisplayNames[currentLanguage] || 'English')}...</span>`;
   hist.appendChild(typingDiv);
   hist.scrollTop = hist.scrollHeight;
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 25000);
 
   try {
     const res = await fetch(apiUrl('/api/chat'), {
@@ -3257,16 +3274,24 @@ async function dispatchChatMessage(userText, historyContainerId, inputElementId)
         message: userText,
         vitals: window.currentVitals,
         language: currentLanguage
-      })
+      }),
+      signal: controller.signal
     });
 
-    const data = await res.json();
+    const rawBody = await res.text();
+    let data = {};
+    try {
+      data = rawBody ? JSON.parse(rawBody) : {};
+    } catch (_) {
+      throw new Error(`Unexpected response from server (HTTP ${res.status}).`);
+    }
+
     typingDiv.remove();
 
     if (!res.ok || data.error) {
       const errDiv = document.createElement('div');
       errDiv.className = 'chat-msg ai error-msg';
-      errDiv.textContent = 'Error: ' + (data.error || 'AI service request failed.');
+      errDiv.textContent = 'Error: ' + (data.error || `AI service request failed (HTTP ${res.status}).`);
       hist.appendChild(errDiv);
       hist.scrollTop = hist.scrollHeight;
       return;
@@ -3286,9 +3311,17 @@ async function dispatchChatMessage(userText, historyContainerId, inputElementId)
     typingDiv.remove();
     const errDiv = document.createElement('div');
     errDiv.className = 'chat-msg ai error-msg';
-    errDiv.textContent = 'Could not contact AI service. Ensure server is active on port 3000.';
+    if (err.name === 'AbortError') {
+      errDiv.textContent = 'AI request timed out. Please check your connection and try again.';
+    } else {
+      errDiv.textContent = 'Could not contact AI service: ' + (err.message || 'Ensure the MomCare backend server is running and reachable.');
+    }
     hist.appendChild(errDiv);
     hist.scrollTop = hist.scrollHeight;
+  } finally {
+    clearTimeout(timeoutId);
+    activeChatRequests.delete(historyContainerId);
+    if (sendBtn) sendBtn.disabled = false;
   }
 }
 
@@ -3616,33 +3649,16 @@ window.sendMedicineReminderNow = async function(id) {
   const med = prescribedMedicines.find(m => m.id === id);
   if (!med) return;
 
-  try {
-    const res = await fetch(apiUrl(`/api/medicines/${encodeURIComponent(id)}/remind`), { method: 'POST' });
-    const data = await res.json();
-    if (res.ok && data.ok) {
-      addAlert(`Telegram Reminder Sent: ${med.name} (${med.time})`, 'info');
-      return;
-    }
-  } catch (_) {}
-
-  // Browser direct fallback
-  const botToken = "8694243360:AAFXCsgiBvjJcgqKdl2delbTLU4u7RaocDo";
-  const chatId = "7953529788";
-  const text = `💊 *MOMCARE 360 MEDICINE REMINDER* ⏰\n\n` +
-    `👩 *Patient:* ${med.motherName || appMotherName || 'Mother'}\n` +
-    `💊 *Medicine:* ${med.name}\n` +
-    `📋 *Dosage / Instructions:* ${med.dosage || 'As prescribed'}\n` +
-    `🕒 *Scheduled Time:* ${med.time}\n` +
-    `🩺 *Prescribed By:* ${med.doctorName || 'Family Doctor'}\n\n` +
-    `Please remind the mother to take her prescribed medicine on time.\n` +
-    `— MOMCARE 360 Care Schedule`;
-  fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'Markdown' })
-  }).then(() => {
+  const result = await postBackendTelegram(
+    `/api/medicines/${encodeURIComponent(id)}/remind`,
+    {},
+    `medicine reminder (${med.name})`
+  );
+  if (result && result.ok) {
     addAlert(`Telegram Reminder Sent: ${med.name} (${med.time})`, 'info');
-  }).catch(err => console.warn('Telegram medicine reminder error:', err));
+  } else {
+    addAlert(`Telegram Reminder Failed (${med.name}): ${result?.error || 'Backend unreachable'}`, 'warning');
+  }
 };
 
 // ── Startup Initialization ────────────────────────────────────────────────
