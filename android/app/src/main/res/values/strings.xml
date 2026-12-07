@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MomCare</string>
+    <string name="title_activity_main">MomCare</string>
+    <string name="package_name">com.karthik.momcare</string>
+    <string name="custom_url_scheme">com.karthik.momcare</string>
+</resources>
