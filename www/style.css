@@ -278,6 +278,15 @@ body {
   padding: 8px 18px;
 }
 .logo-heart { font-size: 1.4rem; animation: heartbeat 1.2s ease-in-out infinite; }
+.header-logo-img {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #ffffff;
+  border: 1px solid rgba(244, 63, 110, 0.35);
+  flex-shrink: 0;
+}
 @keyframes heartbeat {
   0%,100% { transform: scale(1); }
   15% { transform: scale(1.25); }
@@ -1022,6 +1031,34 @@ canvas { display: block; width: 100%; }
   display: none;
 }
 
+.login-logo-wrap {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 16px;
+}
+
+.login-logo {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #ffffff;
+  border: 2px solid rgba(255, 45, 85, 0.35);
+  box-shadow: 0 6px 20px rgba(225, 29, 72, 0.25);
+}
+
+.login-error {
+  color: #ff4d6d;
+  font-size: 13px;
+  text-align: left;
+  margin-top: -8px;
+  margin-bottom: 12px;
+}
+
+.login-error.hidden {
+  display: none;
+}
+
 .login-box h2 {
   color: var(--text-primary);
   font-size: 24px;
@@ -1097,6 +1134,10 @@ canvas { display: block; width: 100%; }
   }
   .login-box {
     padding: 28px 20px;
+  }
+  .login-logo {
+    width: 64px;
+    height: 64px;
   }
   .login-box h2 {
     font-size: 22px;

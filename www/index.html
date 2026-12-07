@@ -47,6 +47,9 @@
   <!-- ═══════════════════════════════════════════════════════ SETUP / LOGIN OVERLAY -->
   <div id="loginOverlay" class="login-overlay">
     <div class="login-box" id="loginStep1">
+      <div class="login-logo-wrap">
+        <img src="assets/momcare-logo.png" alt="MomCare Logo" class="login-logo" />
+      </div>
       <h2>MomCare Setup</h2>
       <p class="login-subtitle">Step 1: Patient Details</p>
       <div class="input-group">
@@ -57,10 +60,14 @@
         <label for="motherPhoneInput">Mother's Phone Number</label>
         <input type="tel" id="motherPhoneInput" placeholder="e.g. +1234567890" autocomplete="off" />
       </div>
-      <button class="login-btn" onclick="nextLoginStep()">Next ➔</button>
+      <p id="loginErrorStep1" class="login-error hidden" role="alert"></p>
+      <button type="button" class="login-btn" onclick="nextLoginStep()">Next ➔</button>
     </div>
 
     <div class="login-box hidden" id="loginStep2">
+      <div class="login-logo-wrap">
+        <img src="assets/momcare-logo.png" alt="MomCare Logo" class="login-logo" />
+      </div>
       <h2>MomCare Setup</h2>
       <p class="login-subtitle">Step 2: Emergency Contact</p>
       <div class="input-group">
@@ -71,7 +78,8 @@
         <label for="contactPhoneInput">Contact Phone</label>
         <input type="tel" id="contactPhoneInput" placeholder="e.g. +1234567890" autocomplete="off" />
       </div>
-      <button class="login-btn" onclick="finishLogin()">Start Monitoring</button>
+      <p id="loginErrorStep2" class="login-error hidden" role="alert"></p>
+      <button type="button" class="login-btn" onclick="finishLogin()">Start Monitoring</button>
     </div>
   </div>
 
@@ -79,7 +87,7 @@
   <header class="dashboard-header">
     <div class="header-left">
       <div class="logo-badge">
-        <span class="logo-heart">♥</span>
+        <img src="assets/momcare-logo.png" alt="MomCare Logo" class="header-logo-img" />
         <span class="logo-text">MomCare</span>
       </div>
       <div class="header-subtitle">Passive Maternal Surveillance System &mdash; WiFi / Serial</div>
