@@ -108,7 +108,7 @@
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m7 7 10 10-5 5V2l5 5-10 10"/></svg>
         Connect BLE
       </button>
-      <div class="status-pill" id="connectionStatus">
+      <div class="status-pill" id="connectionStatus" onclick="openBackendConfigModal()" style="cursor: pointer;" title="Configure Backend Server URL">
         <span class="status-dot"></span>
         <span id="statusText">Connecting...</span>
       </div>
@@ -959,6 +959,26 @@
       <div style="display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap;">
         <button type="button" id="btnBleRescan" class="nav-btn" onclick="startNativeBleScan()" style="flex: 1; min-height: 40px;">Rescan</button>
         <button type="button" class="nav-btn" onclick="closeBleDeviceModal()" style="flex: 1; min-height: 40px;">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Backend Server URL Modal (Android APK Connectivity) -->
+  <div id="backendConfigModal" class="modal-overlay hidden">
+    <div class="modal-content ble-modal-content">
+      <button type="button" class="modal-close" onclick="closeBackendConfigModal()">&times;</button>
+      <h2 style="color: var(--text-primary); margin-bottom: 6px;">Backend Server URL</h2>
+      <p style="color: var(--text-secondary); font-size: 0.84rem; margin-bottom: 14px;">
+        Enter your deployed HTTPS MomCare server URL (or PC LAN URL) for Groq AI, Telegram alerts, and Medicine reminders.
+      </p>
+      <div class="input-group" style="margin-bottom: 12px;">
+        <label for="backendUrlInput" style="display:block; color: var(--text-secondary); font-size: 0.8rem; margin-bottom: 6px;">Server URL</label>
+        <input type="url" id="backendUrlInput" placeholder="https://your-momcare-server.example.com" style="width:100%; box-sizing:border-box; padding:10px 12px; border-radius:8px; border:1px solid var(--border-light); background:var(--bg-deep); color:var(--text-primary); font-family:inherit;" />
+      </div>
+      <p id="backendConfigStatus" style="font-size: 0.82rem; color: var(--text-secondary); margin-bottom: 12px;"></p>
+      <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+        <button type="button" class="nav-btn" onclick="testAndSaveBackendUrl()" style="flex: 1; min-height: 40px; background: var(--accent-pink); color: #fff; border: none; font-weight: 600;">Test &amp; Save</button>
+        <button type="button" class="nav-btn" onclick="closeBackendConfigModal()" style="flex: 1; min-height: 40px;">Close</button>
       </div>
     </div>
   </div>

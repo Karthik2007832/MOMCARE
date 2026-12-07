@@ -24,12 +24,41 @@ let groq = null; // Lazy-initialized when first /api/chat request arrives
 
 const app    = express();
 const server = http.createServer(app);
-const io     = new Server(server, { cors: { origin: '*' } });
+const allowedStaticOrigins = new Set([
+  'capacitor://localhost',
+  'http://localhost',
+  'https://localhost',
+  'http://127.0.0.1',
+  'https://127.0.0.1'
+]);
+const extraOrigins = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map(s => s.trim())
+  .filter(Boolean);
+
+function isOriginAllowed(origin) {
+  if (!origin) return true; // Same-origin, curl, or mobile native request without Origin
+  if (allowedStaticOrigins.has(origin) || extraOrigins.includes(origin)) return true;
+  if (/^https?:\/\/(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$/.test(origin)) {
+    return true;
+  }
+  return false;
+}
+
+const io = new Server(server, {
+  cors: {
+    origin: (origin, cb) => cb(null, isOriginAllowed(origin))
+  }
+});
 
 app.use(express.json());
 app.use(express.text());
 app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
+  const origin = req.headers.origin;
+  if (origin && isOriginAllowed(origin)) {
+    res.header('Access-Control-Allow-Origin', origin);
+    res.header('Vary', 'Origin');
+  }
   res.header('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
   res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   if (req.method === 'OPTIONS') return res.sendStatus(204);
@@ -152,7 +181,7 @@ const TELEGRAM_SERVER_COOLDOWN = 15000;
 const PIEZO_PAIN_THRESHOLD = 24;
 let piezoPainThreshold = PIEZO_PAIN_THRESHOLD;
 
-async function sendTelegramMessage(text, label = 'alert') {
+async function sendTelegramMessage(text, label = 'alert', attempt = 1) {
   const { token, chatId } = getTelegramConfig();
   if (!token || !chatId) {
     console.warn(`⚠️ Telegram credentials not configured in .env (${label})`);
@@ -171,13 +200,21 @@ async function sendTelegramMessage(text, label = 'alert') {
     clearTimeout(timer);
     const result = await resp.json();
     if (result.ok) {
-      console.log(`📱 Telegram ${label} dispatched to chat ID:`, chatId);
+      console.log(`📱 Telegram ${label} delivered (status=${resp.status})`);
       return { ok: true };
     }
-    console.warn(`⚠️ Telegram API response (${label}):`, result);
-    return { ok: false, error: result.description || 'Telegram API error' };
+    console.warn(`⚠️ Telegram API error (${label}, status=${resp.status}):`, result.description || 'Unknown error');
+    if (resp.status >= 500 && attempt < 2) {
+      await new Promise(r => setTimeout(r, 1500));
+      return sendTelegramMessage(text, label, attempt + 1);
+    }
+    return { ok: false, error: result.description || `Telegram API error (HTTP ${resp.status})` };
   } catch (err) {
-    console.error(`❌ Failed to send Telegram ${label}:`, err.message);
+    console.error(`❌ Failed to send Telegram ${label} (attempt ${attempt}):`, err.message);
+    if (attempt < 2) {
+      await new Promise(r => setTimeout(r, 1500));
+      return sendTelegramMessage(text, label, attempt + 1);
+    }
     return { ok: false, error: err.name === 'AbortError' ? 'Telegram API request timed out' : err.message };
   }
 }
@@ -348,23 +385,58 @@ app.post('/api/pain-threshold', (req, res) => {
   res.json({ ok: true, piezoPainThreshold: PIEZO_PAIN_THRESHOLD });
 });
 
-// Check scheduled medicine times every 15 seconds
+function getIstDateParts(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  }).formatToParts(date);
+  const map = {};
+  for (const p of parts) {
+    if (p.type !== 'literal') map[p.type] = p.value;
+  }
+  const hh = map.hour === '24' ? '00' : map.hour;
+  const mm = map.minute;
+  const currentHHMM = `${hh}:${mm}`;
+  const todayKey = `${map.year}-${map.month}-${map.day}_${currentHHMM}`;
+  return { currentHHMM, todayKey };
+}
+
+app.get('/api/health', (req, res) => {
+  const { token, chatId } = getTelegramConfig();
+  const groqKey = (process.env.GROQ_API_KEY || '').trim();
+  const { currentHHMM, todayKey } = getIstDateParts();
+  res.json({
+    ok: true,
+    groqConfigured: Boolean(groqKey && groqKey !== 'your_groq_api_key_here'),
+    telegramConfigured: Boolean(token && chatId),
+    timezone: 'Asia/Kolkata',
+    currentIstTime: currentHHMM,
+    istKey: todayKey,
+    activeMedicinesCount: medicinesList.filter(m => m.active).length
+  });
+});
+
+// Check scheduled medicine times every 15 seconds in Asia/Kolkata (IST)
 setInterval(async () => {
   if (!medicinesList.length) return;
-  const now = new Date();
-  const hh = String(now.getHours()).padStart(2, '0');
-  const mm = String(now.getMinutes()).padStart(2, '0');
-  const currentHHMM = `${hh}:${mm}`;
-  const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${currentHHMM}`;
+  const { currentHHMM, todayKey } = getIstDateParts();
 
   let changed = false;
   for (const med of medicinesList) {
     if (med.active && med.time === currentHHMM && med.lastSentKey !== todayKey) {
       med.lastSentKey = todayKey;
       changed = true;
+      console.log(`⏰ Due medicine reminder (${currentHHMM} IST): ${med.name}`);
       const result = await sendTelegramMedicineReminder(med);
       if (result.ok) {
         io.emit('medicineReminderSent', med);
+      } else {
+        console.warn(`⚠️ Scheduled reminder failed for ${med.name}:`, result.error);
       }
     }
   }
@@ -519,8 +591,8 @@ app.post('/api/chat', async (req, res) => {
   // Lazy-initialize or refresh Groq client on request
   groq = new Groq({ apiKey });
 
-  const { message, vitals, language } = req.body;
-  if (!message) return res.status(400).json({ error: 'No message provided.' });
+  const { message, vitals, language, history: chatHistory } = req.body || {};
+  if (!message || !String(message).trim()) return res.status(400).json({ error: 'No message provided.' });
 
   const langNames = {
     'en': 'English',
@@ -600,6 +672,13 @@ Your clinical guidance principles:
     const models = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile'];
     let lastErr = null;
 
+    const recentHistory = Array.isArray(chatHistory)
+      ? chatHistory
+          .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
+          .slice(-8)
+          .map(m => ({ role: m.role, content: m.content.trim().slice(0, 1000) }))
+      : [];
+
     for (let i = 0; i < models.length; i++) {
       const model = models[i];
       try {
@@ -607,7 +686,8 @@ Your clinical guidance principles:
           model,
           messages: [
             { role: 'system', content: systemPrompt },
-            { role: 'user',   content: message }
+            ...recentHistory,
+            { role: 'user',   content: String(message).trim() }
           ],
           max_tokens: i === 0 ? 800 : 600,
           temperature: 0.6,

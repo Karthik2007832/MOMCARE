@@ -112,6 +112,50 @@ window.setMomCareBackendUrl = function(url) {
   else localStorage.removeItem('momcare_backend_url');
 };
 
+window.openBackendConfigModal = function() {
+  const modal = $('backendConfigModal');
+  const inp = $('backendUrlInput');
+  const statusEl = $('backendConfigStatus');
+  if (inp) inp.value = momcareBackendUrl || (isCapacitorNative ? '' : window.location.origin);
+  if (statusEl) statusEl.textContent = '';
+  if (modal) modal.classList.remove('hidden');
+};
+
+window.closeBackendConfigModal = function() {
+  const modal = $('backendConfigModal');
+  if (modal) modal.classList.add('hidden');
+};
+
+window.testAndSaveBackendUrl = async function() {
+  const inp = $('backendUrlInput');
+  const statusEl = $('backendConfigStatus');
+  const raw = (inp ? inp.value : '').trim().replace(/\/+$/, '');
+  if (!raw || !/^https?:\/\/.+/i.test(raw)) {
+    if (statusEl) { statusEl.style.color = '#ff4d6d'; statusEl.textContent = 'Please enter a valid http:// or https:// URL.'; }
+    return;
+  }
+  if (statusEl) { statusEl.style.color = 'var(--text-secondary)'; statusEl.textContent = 'Testing connection to ' + raw + '/api/health...'; }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const resp = await fetch(raw + '/api/health', { signal: controller.signal });
+    clearTimeout(timer);
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) throw new Error('Health check failed');
+    window.setMomCareBackendUrl(raw);
+    if (statusEl) {
+      statusEl.style.color = '#4ade80';
+      statusEl.textContent = `Connected! Groq: ${data.groqConfigured ? 'Ready' : 'Missing Key'} | Telegram: ${data.telegramConfigured ? 'Ready' : 'Missing Config'} | IST: ${data.currentIstTime}`;
+    }
+    if (typeof loadMedicinesFromServer === 'function') loadMedicinesFromServer();
+  } catch (err) {
+    if (statusEl) {
+      statusEl.style.color = '#ff4d6d';
+      statusEl.textContent = 'Connection failed: ' + (err.name === 'AbortError' ? 'Timed out' : err.message);
+    }
+  }
+};
+
 // ── SOCKET.IO CONNECTION ────────────────────────────────────────────────────
 const socket = (typeof io === 'function')
   ? (isCapacitorNative ? (momcareBackendUrl ? io(momcareBackendUrl) : null) : io())
@@ -3063,7 +3107,28 @@ function resetMicButtonsUI(feedbackMsg = '') {
   });
 }
 
-function stopActiveRecognition(discardTranscript = true) {
+function getNativeSpeechPlugin() {
+  if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.SpeechRecognition) {
+    return window.Capacitor.Plugins.SpeechRecognition;
+  }
+  return null;
+}
+
+let nativeSpeechPartialListener = null;
+let nativeSpeechStateListener = null;
+
+async function stopActiveRecognition(discardTranscript = true) {
+  const nativeSpeech = getNativeSpeechPlugin();
+  if (nativeSpeech && isRecognizing) {
+    cancelVoiceSubmit = discardTranscript;
+    try { await nativeSpeech.stop(); } catch (_) {}
+    if (nativeSpeechPartialListener) { try { await nativeSpeechPartialListener.remove(); } catch (_) {} nativeSpeechPartialListener = null; }
+    if (nativeSpeechStateListener) { try { await nativeSpeechStateListener.remove(); } catch (_) {} nativeSpeechStateListener = null; }
+    isRecognizing = false;
+    resetMicButtonsUI(discardTranscript ? '' : null);
+    return;
+  }
+
   if (!activeSpeechRecognition) return;
   cancelVoiceSubmit = discardTranscript;
   try {
@@ -3078,15 +3143,7 @@ function stopActiveRecognition(discardTranscript = true) {
   resetMicButtonsUI(discardTranscript ? '' : null);
 }
 
-window.toggleVoiceInput = function(context) {
-  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-
-  if (!SpeechRecognition) {
-    const fallbackMsg = "Speech recognition is not supported in this browser. Please use Google Chrome or Microsoft Edge, or type your question below.";
-    alert(fallbackMsg);
-    return;
-  }
-
+window.toggleVoiceInput = async function(context) {
   const btnId = context === 'mother' ? 'btnMicMother' : (context === 'relative' ? 'btnMicRel' : 'btnMicWorkspace');
   const txtId = context === 'mother' ? 'txtMicMother' : (context === 'relative' ? 'txtMicRel' : 'txtMicWorkspace');
   const fbId  = context === 'mother' ? 'voiceFeedbackMother' : (context === 'relative' ? 'voiceFeedbackRel' : 'voiceFeedbackWorkspace');
@@ -3096,6 +3153,100 @@ window.toggleVoiceInput = function(context) {
   const txt = document.getElementById(txtId);
   const fb = document.getElementById(fbId);
   const inputEl = document.getElementById(inputId);
+
+  const nativeSpeech = getNativeSpeechPlugin();
+  if (isCapacitorNative || nativeSpeech) {
+    if (!nativeSpeech) {
+      if (fb) fb.textContent = 'Native SpeechRecognition plugin unavailable. Run npx cap sync android and rebuild the APK.';
+      return;
+    }
+
+    if (isRecognizing) {
+      await stopActiveRecognition(false);
+      return;
+    }
+
+    try {
+      const avail = await nativeSpeech.available();
+      if (!avail || !avail.available) {
+        if (fb) fb.textContent = 'Speech recognition service is not available on this Android device.';
+        return;
+      }
+
+      let perm = await nativeSpeech.checkPermissions();
+      if (!perm || perm.speechRecognition !== 'granted') {
+        perm = await nativeSpeech.requestPermissions();
+      }
+      if (!perm || perm.speechRecognition !== 'granted') {
+        if (fb) fb.textContent = 'Microphone permission denied. Enable Microphone permission in Android App Settings.';
+        return;
+      }
+
+      const targetLang = langSpeechCodes[currentLanguage] || 'en-IN';
+      isRecognizing = true;
+      if (btn) btn.classList.add('listening');
+      if (txt) txt.textContent = (i18n[currentLanguage] || i18n.en).btnListening || 'Listening...';
+      if (fb) fb.textContent = `🎙️ Listening (${targetLang})... Speak now.`;
+
+      if (nativeSpeechPartialListener) { try { await nativeSpeechPartialListener.remove(); } catch (_) {} }
+      if (nativeSpeechStateListener) { try { await nativeSpeechStateListener.remove(); } catch (_) {} }
+
+      nativeSpeechPartialListener = await nativeSpeech.addListener('partialResults', (data) => {
+        const text = (data && Array.isArray(data.matches) && data.matches[0]) ? data.matches[0].trim() : '';
+        if (text && inputEl) {
+          inputEl.value = text;
+          if (fb) fb.textContent = `✓ Heard: "${text}" (edit or press Send)`;
+        }
+      });
+
+      nativeSpeechStateListener = await nativeSpeech.addListener('listeningState', (data) => {
+        if (data && data.status === 'stopped') {
+          isRecognizing = false;
+          if (btn) btn.classList.remove('listening');
+          if (txt) txt.textContent = (i18n[currentLanguage] || i18n.en).btnSpeak;
+        }
+      });
+
+      const result = await nativeSpeech.start({
+        language: targetLang,
+        maxResults: 3,
+        partialResults: true,
+        popup: false
+      });
+
+      isRecognizing = false;
+      if (btn) btn.classList.remove('listening');
+      if (txt) txt.textContent = (i18n[currentLanguage] || i18n.en).btnSpeak;
+
+      const finalText = (result && Array.isArray(result.matches) && result.matches[0]) ? result.matches[0].trim() : '';
+      if (finalText && inputEl) {
+        inputEl.value = finalText;
+        inputEl.focus();
+        if (fb) fb.textContent = `✓ Recognized: "${finalText}" — edit or tap Send.`;
+      } else if (inputEl && inputEl.value.trim()) {
+        inputEl.focus();
+        if (fb) fb.textContent = `✓ Ready to edit or tap Send.`;
+      } else {
+        if (fb) fb.textContent = 'No speech detected. Please try again.';
+      }
+    } catch (err) {
+      console.error('Native speech recognition error:', err);
+      isRecognizing = false;
+      if (btn) btn.classList.remove('listening');
+      if (txt) txt.textContent = (i18n[currentLanguage] || i18n.en).btnSpeak;
+      if (fb) fb.textContent = 'Voice input error: ' + (err.message || err);
+    }
+    return;
+  }
+
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+  if (!SpeechRecognition) {
+    const fallbackMsg = "Speech recognition is not supported in this browser. Please type your question below.";
+    if (fb) fb.textContent = fallbackMsg;
+    else alert(fallbackMsg);
+    return;
+  }
 
   if (isRecognizing && activeSpeechRecognition) {
     cancelVoiceSubmit = false;
@@ -3128,7 +3279,7 @@ window.toggleVoiceInput = function(context) {
         transcript += event.results[i][0].transcript;
       }
       if (inputEl) inputEl.value = transcript;
-      if (fb) fb.textContent = `✓ Heard: "${transcript}"`;
+      if (fb) fb.textContent = `✓ Heard: "${transcript}" — edit or press Send.`;
     };
 
     recognition.onerror = (event) => {
@@ -3143,16 +3294,13 @@ window.toggleVoiceInput = function(context) {
     };
 
     recognition.onend = () => {
-      const shouldCancel = cancelVoiceSubmit;
       cancelVoiceSubmit = false;
       isRecognizing = false;
       activeSpeechRecognition = null;
       if (btn) btn.classList.remove('listening');
       if (txt) txt.textContent = (i18n[currentLanguage] || i18n.en).btnSpeak;
-      if (!shouldCancel && inputEl && inputEl.value.trim().length > 0) {
-        if (context === 'mother') sendMotherChatMessage();
-        else if (context === 'relative') sendRelativeChatMessage();
-        else sendWorkspaceChatMessage();
+      if (inputEl && inputEl.value.trim().length > 0) {
+        inputEl.focus();
       }
     };
 
@@ -3225,6 +3373,7 @@ window.stopSpeechSynthesis = function() {
 
 // ── Chat Dispatch Logic ───────────────────────────────────────────────────
 const activeChatRequests = new Set();
+const chatConversationHistories = {};
 
 async function dispatchChatMessage(userText, historyContainerId, inputElementId) {
   const hist = document.getElementById(historyContainerId);
@@ -3246,7 +3395,7 @@ async function dispatchChatMessage(userText, historyContainerId, inputElementId)
   if (isCapacitorNative && !momcareBackendUrl) {
     const errDiv = document.createElement('div');
     errDiv.className = 'chat-msg ai error-msg';
-    errDiv.textContent = 'Backend server URL is not configured for Android. Please set your MomCare server URL in Settings/System Info.';
+    errDiv.textContent = 'Backend server URL is not configured for Android. Tap the status pill in the header to set your MomCare server URL.';
     hist.appendChild(errDiv);
     hist.scrollTop = hist.scrollHeight;
     return;
@@ -3265,6 +3414,7 @@ async function dispatchChatMessage(userText, historyContainerId, inputElementId)
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 25000);
+  const convHistory = chatConversationHistories[historyContainerId] || [];
 
   try {
     const res = await fetch(apiUrl('/api/chat'), {
@@ -3273,7 +3423,8 @@ async function dispatchChatMessage(userText, historyContainerId, inputElementId)
       body: JSON.stringify({
         message: userText,
         vitals: window.currentVitals,
-        language: currentLanguage
+        language: currentLanguage,
+        history: convHistory
       }),
       signal: controller.signal
     });
@@ -3298,6 +3449,10 @@ async function dispatchChatMessage(userText, historyContainerId, inputElementId)
     }
 
     const replyText = cleanChatReplyText(data.reply || 'No response generated.');
+    convHistory.push({ role: 'user', content: userText }, { role: 'assistant', content: replyText });
+    if (convHistory.length > 8) convHistory.splice(0, convHistory.length - 8);
+    chatConversationHistories[historyContainerId] = convHistory;
+
     const aiDiv = document.createElement('div');
     aiDiv.className = 'chat-msg ai';
     const contentDiv = document.createElement('div');
@@ -3582,7 +3737,11 @@ window.addDoctorMedicine = async function() {
     return;
   }
 
+  let syncedToBackend = false;
   try {
+    if (isCapacitorNative && !momcareBackendUrl) {
+      throw new Error('Backend server URL not configured for Android');
+    }
     const res = await fetch(apiUrl('/api/medicines'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -3591,6 +3750,7 @@ window.addDoctorMedicine = async function() {
     const data = await res.json();
     if (res.ok && data.ok) {
       prescribedMedicines = data.medicines;
+      syncedToBackend = true;
     } else {
       throw new Error(data.error || 'Server error');
     }
@@ -3610,7 +3770,11 @@ window.addDoctorMedicine = async function() {
   renderMedicinesList();
   if (nameEl) nameEl.value = '';
   if (dosageEl) dosageEl.value = '';
-  addAlert(`Medicine Prescribed: ${name} at ${formatTime12h(time)} (Telegram reminder scheduled)`, 'info');
+  if (syncedToBackend) {
+    addAlert(`Medicine Prescribed: ${name} at ${formatTime12h(time)} (Telegram reminder scheduled)`, 'info');
+  } else {
+    addAlert(`Medicine saved locally (${name}), but NOT synced to backend — Telegram reminder will not fire until backend URL is connected.`, 'warning');
+  }
 };
 
 window.toggleDoctorMedicine = async function(id) {
