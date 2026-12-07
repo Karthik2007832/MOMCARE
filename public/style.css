@@ -56,7 +56,7 @@
 /* ── Reset ────────────────────────────────────────────────────────────── */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-html { font-size: 16px; scroll-behavior: smooth; }
+html { font-size: 16px; scroll-behavior: smooth; overflow-x: hidden; }
 
 body {
   font-family: var(--font-main);
@@ -979,6 +979,11 @@ canvas { display: block; width: 100%; }
 .login-overlay {
   position: fixed;
   inset: 0;
+  width: 100%;
+  padding: 16px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overflow-x: hidden;
   background: var(--bg-deep);
   z-index: 10000;
   display: flex;
@@ -997,8 +1002,10 @@ canvas { display: block; width: 100%; }
   border: 1px solid var(--border-light);
   border-radius: 16px;
   padding: 40px;
-  width: 400px;
-  max-width: 90%;
+  width: 100%;
+  max-width: 400px;
+  min-width: 0;
+  box-sizing: border-box;
   box-shadow: 0 20px 40px rgba(0,0,0,0.5);
   text-align: center;
   transition: transform 0.3s ease, opacity 0.3s ease;
@@ -1024,6 +1031,9 @@ canvas { display: block; width: 100%; }
 .login-box .input-group {
   text-align: left;
   margin-bottom: 20px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .login-box label {
@@ -1035,6 +1045,8 @@ canvas { display: block; width: 100%; }
 
 .login-box input {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   background: var(--bg-deep);
   border: 1px solid var(--border-light);
   border-radius: 8px;
@@ -1054,6 +1066,8 @@ canvas { display: block; width: 100%; }
 
 .login-btn {
   width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 14px;
   border-radius: 8px;
   background: var(--accent-pink);
@@ -1068,6 +1082,21 @@ canvas { display: block; width: 100%; }
 
 .login-btn:hover {
   background: var(--accent-rose);
+}
+
+@media (max-width: 480px) {
+  .login-overlay {
+    padding: 12px;
+  }
+  .login-box {
+    padding: 28px 20px;
+  }
+  .login-box h2 {
+    font-size: 22px;
+  }
+  .login-subtitle {
+    margin-bottom: 24px;
+  }
 }
 
 /* ── Emergency SOS Alert Overlay ──────────────────────────────── */
